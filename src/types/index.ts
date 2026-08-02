@@ -7,9 +7,15 @@ export type NotificationType =
   | "DAILY_REWARD_AVAILABLE"
   | "LEVEL_UP"
   | "CHALLENGE_COMPLETED"
-  | "SYSTEM_ANNOUNCEMENT";
+  | "SYSTEM_ANNOUNCEMENT"
+  | "GAME_WON"
+  | "GAME_LOST";
 
 export type ChallengeType = "PLAY_GAMES" | "WIN_GAMES" | "WAGER_COINS" | "CLAIM_DAILY";
+
+export type GameSessionStatus = "INITIALIZED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED" | "ABANDONED";
+
+export type GameOutcome = "WIN" | "LOSS" | "DRAW" | "CANCELLED";
 
 export interface User {
   id: string;
@@ -154,11 +160,116 @@ export interface LeaderboardEntry {
   eloRating: number;
 }
 
+// Phase 3 Game Engine Types
+
+export interface Game {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  category: string;
+  minWager: number;
+  maxWager: number;
+  enabled: boolean;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+}
+
+export interface GameSession {
+  id: string;
+  gameId: string;
+  userId: string;
+  status: GameSessionStatus;
+  betAmount: number;
+  winAmount: number;
+  stateData?: string | null;
+  startedAt: Date | string;
+  endedAt?: Date | string | null;
+  duration: number;
+  game?: Game;
+  user?: User;
+}
+
+export interface GameHistory {
+  id: string;
+  sessionId: string;
+  gameId: string;
+  userId: string;
+  betAmount: number;
+  winAmount: number;
+  outcome: GameOutcome;
+  xpEarned: number;
+  duration: number;
+  createdAt: Date | string;
+  game?: Game;
+  user?: User;
+}
+
+export interface GameResult {
+  id: string;
+  sessionId: string;
+  winnerUserId?: string | null;
+  loserUserId?: string | null;
+  score: number;
+  details?: string | null;
+  createdAt: Date | string;
+}
+
+export interface PlayerStatisticsPerGame {
+  id: string;
+  userId: string;
+  gameId: string;
+  gamesPlayed: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  coinsWagered: number;
+  coinsWon: number;
+  biggestWin: number;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+}
+
+export interface PlayerProgress {
+  id: string;
+  userId: string;
+  totalXp: number;
+  level: number;
+  currentLevelMinXp: number;
+  nextLevelMinXp: number;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+}
+
+export interface GameConfiguration {
+  id: string;
+  gameId: string;
+  key: string;
+  value: string;
+  description?: string | null;
+  updatedAt: Date | string;
+}
+
+export interface GameEvent {
+  id: string;
+  sessionId: string;
+  userId: string;
+  eventType: string;
+  eventData?: string | null;
+  createdAt: Date | string;
+}
+
 export interface ApiResponse<T = unknown> {
   success: boolean;
   message?: string;
   data?: T;
   error?: string;
+  pagination?: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+  };
 }
 
 export interface VerificationTokenData {

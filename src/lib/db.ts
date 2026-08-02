@@ -18,6 +18,15 @@ import {
   LeaderboardEntry,
   NotificationType,
   ChallengeType,
+  Game,
+  GameSession,
+  GameSessionStatus,
+  GameOutcome,
+  GameHistory,
+  GameResult,
+  PlayerStatisticsPerGame,
+  PlayerProgress,
+  GameEvent,
 } from "@/types";
 
 const globalForPg = global as unknown as { pgPool?: Pool };
@@ -216,6 +225,116 @@ export async function ensureTablesExist() {
           created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
           FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         );
+
+        -- Phase 3 Engine Tables
+        CREATE TABLE IF NOT EXISTS games (
+          id TEXT PRIMARY KEY,
+          code TEXT UNIQUE NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL,
+          category TEXT DEFAULT 'STRATEGY',
+          min_wager INT DEFAULT 10,
+          max_wager INT DEFAULT 10000,
+          enabled BOOLEAN DEFAULT true,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS game_sessions (
+          id TEXT PRIMARY KEY,
+          game_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          status TEXT DEFAULT 'INITIALIZED',
+          bet_amount INT DEFAULT 0,
+          win_amount INT DEFAULT 0,
+          state_data TEXT,
+          started_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          ended_at TIMESTAMP,
+          duration INT DEFAULT 0,
+          FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS game_histories (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL,
+          game_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          bet_amount INT DEFAULT 0,
+          win_amount INT DEFAULT 0,
+          outcome TEXT NOT NULL,
+          xp_earned INT DEFAULT 0,
+          duration INT DEFAULT 0,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (session_id) REFERENCES game_sessions(id) ON DELETE CASCADE,
+          FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS game_results (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL,
+          winner_user_id TEXT,
+          loser_user_id TEXT,
+          score INT DEFAULT 0,
+          details TEXT,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (session_id) REFERENCES game_sessions(id) ON DELETE CASCADE,
+          FOREIGN KEY (winner_user_id) REFERENCES users(id) ON DELETE SET NULL,
+          FOREIGN KEY (loser_user_id) REFERENCES users(id) ON DELETE SET NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS player_statistics_per_game (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          game_id TEXT NOT NULL,
+          games_played INT DEFAULT 0,
+          wins INT DEFAULT 0,
+          losses INT DEFAULT 0,
+          draws INT DEFAULT 0,
+          coins_wagered INT DEFAULT 0,
+          coins_won INT DEFAULT 0,
+          biggest_win INT DEFAULT 0,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE,
+          UNIQUE(user_id, game_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS player_progress (
+          id TEXT PRIMARY KEY,
+          user_id TEXT UNIQUE NOT NULL,
+          total_xp INT DEFAULT 0,
+          level INT DEFAULT 1,
+          current_level_min_xp INT DEFAULT 0,
+          next_level_min_xp INT DEFAULT 1000,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS game_configurations (
+          id TEXT PRIMARY KEY,
+          game_id TEXT NOT NULL,
+          key TEXT NOT NULL,
+          value TEXT NOT NULL,
+          description TEXT,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE,
+          UNIQUE(game_id, key)
+        );
+
+        CREATE TABLE IF NOT EXISTS game_events (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          event_type TEXT NOT NULL,
+          event_data TEXT,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (session_id) REFERENCES game_sessions(id) ON DELETE CASCADE,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
       `);
 
       // Seed Default Achievements
@@ -241,8 +360,17 @@ export async function ensureTablesExist() {
         ON CONFLICT (code) DO NOTHING;
       `);
 
+      // Seed Default Games
+      await client.query(`
+        INSERT INTO games (id, code, title, description, category, min_wager, max_wager, enabled)
+        VALUES
+          ('game_flip4_classic', 'flip4_classic', 'Flip4 Classic Strategy', 'Connect 4 in a row strategy duel on a 7x6 board.', 'STRATEGY', 10, 10000, true),
+          ('game_flip4_speed', 'flip4_speed', 'Flip4 Speed Blitz', 'Fast 15-second per turn Connect-4 duel.', 'ACTION', 25, 25000, true)
+        ON CONFLICT (code) DO NOTHING;
+      `);
+
       tablesInitialized = true;
-      logger.info("PostgreSQL database tables verified & Phase 2 entities seeded.");
+      logger.info("PostgreSQL database tables verified & Phase 3 Game Engine entities seeded.");
     } finally {
       client.release();
     }
@@ -301,6 +429,21 @@ function mapSettingsRow(row: Record<string, unknown>): PlayerSettings {
     language: String(row.language || "en"),
     publicProfile: Boolean(row.public_profile ?? true),
     showOnLeaderboard: Boolean(row.show_on_leaderboard ?? true),
+    createdAt: new Date(row.created_at as string | Date),
+    updatedAt: new Date(row.updated_at as string | Date),
+  };
+}
+
+function mapGameRow(row: Record<string, unknown>): Game {
+  return {
+    id: String(row.id),
+    code: String(row.code),
+    title: String(row.title),
+    description: String(row.description),
+    category: String(row.category || "STRATEGY"),
+    minWager: Number(row.min_wager || 10),
+    maxWager: Number(row.max_wager || 10000),
+    enabled: Boolean(row.enabled ?? true),
     createdAt: new Date(row.created_at as string | Date),
     updatedAt: new Date(row.updated_at as string | Date),
   };
@@ -540,7 +683,6 @@ export const db = {
       const newLevel = Math.max(1, Math.floor(newXp / 1000) + 1);
 
       if (newLevel > stats.level) {
-        // Level Up Notification
         await db.notifications.create(
           userId,
           "LEVEL_UP",
@@ -707,13 +849,11 @@ export const db = {
             [uaId, userId, ach.id]
           );
 
-          // Reward player
           await pool.query(
             `UPDATE player_statistics SET virtual_coins = virtual_coins + $1, xp = xp + $2 WHERE user_id = $3`,
             [ach.rewardCoins, ach.rewardXp, userId]
           );
 
-          // Log Activity & Create Notification
           await db.activityHistory.create({
             userId,
             type: "ACHIEVEMENT",
@@ -840,13 +980,12 @@ export const db = {
       const now = new Date();
       let newStreak = rewardState.streakDays + 1;
 
-      // Reset streak if missed more than 48 hours
       if (rewardState.lastClaimedAt) {
         const diffHours = (now.getTime() - new Date(rewardState.lastClaimedAt).getTime()) / (1000 * 60 * 60);
         if (diffHours > 48) newStreak = 1;
       }
 
-      const rewardCoins = 100 + newStreak * 50; // Scaling reward
+      const rewardCoins = 100 + newStreak * 50;
       const rewardXp = 50 + newStreak * 25;
 
       await pool.query(
@@ -854,10 +993,8 @@ export const db = {
         [newStreak, now, userId]
       );
 
-      // Add coins & XP
       await db.playerStatistics.addXpAndCoins(userId, rewardXp, rewardCoins);
 
-      // Record Activity & Notification
       await db.activityHistory.create({
         userId,
         type: "DAILY_REWARD",
@@ -881,7 +1018,6 @@ export const db = {
   challenges: {
     async getUserChallenges(userId: string): Promise<UserChallenge[]> {
       await ensureTablesExist();
-      // Ensure user has entries for all default challenges
       const allChallengesRes = await pool.query("SELECT * FROM challenges");
       for (const chal of allChallengesRes.rows) {
         const ucId = `uc_${userId}_${chal.id}`;
@@ -921,6 +1057,31 @@ export const db = {
           rewardXp: Number(r.reward_xp),
         },
       }));
+    },
+
+    async incrementProgress(userId: string, type: ChallengeType, amount = 1): Promise<void> {
+      await ensureTablesExist();
+      const challenges = await this.getUserChallenges(userId);
+      for (const uc of challenges) {
+        if (!uc.challenge || uc.challenge.type !== type || uc.completed) continue;
+
+        const newProgress = uc.currentProgress + amount;
+        const isCompleted = newProgress >= uc.challenge.targetCount;
+
+        await pool.query(
+          `UPDATE user_challenges SET current_progress = $1, completed = $2, updated_at = NOW() WHERE id = $3`,
+          [newProgress, isCompleted, uc.id]
+        );
+
+        if (isCompleted && !uc.completed) {
+          await db.notifications.create(
+            userId,
+            "CHALLENGE_COMPLETED",
+            `🎯 Challenge Completed: ${uc.challenge.title}`,
+            `Claim your reward of ${uc.challenge.rewardCoins} coins and ${uc.challenge.rewardXp} XP!`
+          );
+        }
+      }
     },
 
     async claimReward(userId: string, userChallengeId: string): Promise<{ coins: number; xp: number }> {
@@ -1172,6 +1333,259 @@ export const db = {
         biggestWin: Number(r.biggest_win || 0),
         eloRating: Number(r.elo_rating || 1200),
       }));
+    },
+  },
+
+  // Phase 3 Game Engine Helpers
+  game: {
+    async findAll(): Promise<Game[]> {
+      await ensureTablesExist();
+      const res = await pool.query("SELECT * FROM games WHERE enabled = true ORDER BY title ASC");
+      return res.rows.map(mapGameRow);
+    },
+
+    async findByCode(code: string): Promise<Game | null> {
+      await ensureTablesExist();
+      const res = await pool.query("SELECT * FROM games WHERE code = $1 LIMIT 1", [code]);
+      return res.rows[0] ? mapGameRow(res.rows[0]) : null;
+    },
+  },
+
+  gameSession: {
+    async create(data: {
+      gameId: string;
+      userId: string;
+      betAmount: number;
+      stateData?: string;
+    }): Promise<GameSession> {
+      await ensureTablesExist();
+      const id = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const res = await pool.query(
+        `INSERT INTO game_sessions (id, game_id, user_id, status, bet_amount, state_data, started_at)
+         VALUES ($1, $2, $3, 'IN_PROGRESS', $4, $5, NOW())
+         RETURNING *`,
+        [id, data.gameId, data.userId, data.betAmount, data.stateData || null]
+      );
+      const r = res.rows[0];
+      return {
+        id: String(r.id),
+        gameId: String(r.game_id),
+        userId: String(r.user_id),
+        status: r.status as GameSessionStatus,
+        betAmount: Number(r.bet_amount || 0),
+        winAmount: Number(r.win_amount || 0),
+        stateData: r.state_data ? String(r.state_data) : null,
+        startedAt: new Date(r.started_at as string | Date),
+        endedAt: r.ended_at ? new Date(r.ended_at as string | Date) : null,
+        duration: Number(r.duration || 0),
+      };
+    },
+
+    async findById(sessionId: string): Promise<GameSession | null> {
+      await ensureTablesExist();
+      const res = await pool.query(
+        `SELECT gs.*, g.title as game_title, g.code as game_code, u.name as user_name, u.email as user_email
+         FROM game_sessions gs
+         JOIN games g ON gs.game_id = g.id
+         JOIN users u ON gs.user_id = u.id
+         WHERE gs.id = $1 LIMIT 1`,
+        [sessionId]
+      );
+      if (!res.rows[0]) return null;
+      const r = res.rows[0];
+      return {
+        id: String(r.id),
+        gameId: String(r.game_id),
+        userId: String(r.user_id),
+        status: r.status as GameSessionStatus,
+        betAmount: Number(r.bet_amount || 0),
+        winAmount: Number(r.win_amount || 0),
+        stateData: r.state_data ? String(r.state_data) : null,
+        startedAt: new Date(r.started_at as string | Date),
+        endedAt: r.ended_at ? new Date(r.ended_at as string | Date) : null,
+        duration: Number(r.duration || 0),
+        game: {
+          id: String(r.game_id),
+          code: String(r.game_code),
+          title: String(r.game_title),
+          description: "",
+          category: "STRATEGY",
+          minWager: 10,
+          maxWager: 10000,
+          enabled: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      };
+    },
+
+    async completeSession(params: {
+      sessionId: string;
+      winAmount: number;
+      duration: number;
+    }): Promise<GameSession> {
+      await ensureTablesExist();
+      const res = await pool.query(
+        `UPDATE game_sessions
+         SET status = 'COMPLETED', win_amount = $1, ended_at = NOW(), duration = $2
+         WHERE id = $3
+         RETURNING *`,
+        [params.winAmount, params.duration, params.sessionId]
+      );
+      const r = res.rows[0];
+      return {
+        id: String(r.id),
+        gameId: String(r.game_id),
+        userId: String(r.user_id),
+        status: r.status as GameSessionStatus,
+        betAmount: Number(r.bet_amount || 0),
+        winAmount: Number(r.win_amount || 0),
+        stateData: r.state_data ? String(r.state_data) : null,
+        startedAt: new Date(r.started_at as string | Date),
+        endedAt: r.ended_at ? new Date(r.ended_at as string | Date) : null,
+        duration: Number(r.duration || 0),
+      };
+    },
+
+    async getActiveSessions(): Promise<GameSession[]> {
+      await ensureTablesExist();
+      const res = await pool.query(
+        `SELECT gs.*, g.title as game_title, u.name as user_name, u.email as user_email
+         FROM game_sessions gs
+         JOIN games g ON gs.game_id = g.id
+         JOIN users u ON gs.user_id = u.id
+         WHERE gs.status = 'IN_PROGRESS'
+         ORDER BY gs.started_at DESC`
+      );
+      return res.rows.map((r) => ({
+        id: String(r.id),
+        gameId: String(r.game_id),
+        userId: String(r.user_id),
+        status: r.status as GameSessionStatus,
+        betAmount: Number(r.bet_amount || 0),
+        winAmount: Number(r.win_amount || 0),
+        startedAt: new Date(r.started_at as string | Date),
+        duration: Number(r.duration || 0),
+      }));
+    },
+  },
+
+  gameHistory: {
+    async create(data: {
+      sessionId: string;
+      gameId: string;
+      userId: string;
+      betAmount: number;
+      winAmount: number;
+      outcome: GameOutcome;
+      xpEarned: number;
+      duration: number;
+    }): Promise<GameHistory> {
+      await ensureTablesExist();
+      const id = `gh_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const res = await pool.query(
+        `INSERT INTO game_histories (id, session_id, game_id, user_id, bet_amount, win_amount, outcome, xp_earned, duration)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING *`,
+        [
+          id,
+          data.sessionId,
+          data.gameId,
+          data.userId,
+          data.betAmount,
+          data.winAmount,
+          data.outcome,
+          data.xpEarned,
+          data.duration,
+        ]
+      );
+      const r = res.rows[0];
+      return {
+        id: String(r.id),
+        sessionId: String(r.session_id),
+        gameId: String(r.game_id),
+        userId: String(r.user_id),
+        betAmount: Number(r.bet_amount || 0),
+        winAmount: Number(r.win_amount || 0),
+        outcome: r.outcome as GameOutcome,
+        xpEarned: Number(r.xp_earned || 0),
+        duration: Number(r.duration || 0),
+        createdAt: new Date(r.created_at as string | Date),
+      };
+    },
+
+    async findByUserId(userId: string, limit = 20): Promise<GameHistory[]> {
+      await ensureTablesExist();
+      const res = await pool.query(
+        `SELECT gh.*, g.title as game_title, g.code as game_code
+         FROM game_histories gh
+         JOIN games g ON gh.game_id = g.id
+         WHERE gh.user_id = $1
+         ORDER BY gh.created_at DESC
+         LIMIT $2`,
+        [userId, limit]
+      );
+      return res.rows.map((r) => ({
+        id: String(r.id),
+        sessionId: String(r.session_id),
+        gameId: String(r.game_id),
+        userId: String(r.user_id),
+        betAmount: Number(r.bet_amount || 0),
+        winAmount: Number(r.win_amount || 0),
+        outcome: r.outcome as GameOutcome,
+        xpEarned: Number(r.xp_earned || 0),
+        duration: Number(r.duration || 0),
+        createdAt: new Date(r.created_at as string | Date),
+        game: {
+          id: String(r.game_id),
+          code: String(r.game_code),
+          title: String(r.game_title),
+          description: "",
+          category: "STRATEGY",
+          minWager: 10,
+          maxWager: 10000,
+          enabled: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      }));
+    },
+
+    async getAdminHistory(page = 1, pageSize = 20) {
+      await ensureTablesExist();
+      const offset = (page - 1) * pageSize;
+      const countRes = await pool.query("SELECT COUNT(*) FROM game_histories");
+      const total = Number(countRes.rows[0].count || 0);
+
+      const res = await pool.query(
+        `SELECT gh.*, g.title as game_title, u.name as user_name, u.email as user_email
+         FROM game_histories gh
+         JOIN games g ON gh.game_id = g.id
+         JOIN users u ON gh.user_id = u.id
+         ORDER BY gh.created_at DESC
+         LIMIT $1 OFFSET $2`,
+        [pageSize, offset]
+      );
+
+      return {
+        total,
+        page,
+        pageSize,
+        totalPages: Math.ceil(total / pageSize),
+        data: res.rows.map((r) => ({
+          id: String(r.id),
+          sessionId: String(r.session_id),
+          gameTitle: String(r.game_title),
+          userName: r.user_name ? String(r.user_name) : "Player",
+          userEmail: String(r.user_email),
+          betAmount: Number(r.bet_amount || 0),
+          winAmount: Number(r.win_amount || 0),
+          outcome: String(r.outcome),
+          xpEarned: Number(r.xp_earned || 0),
+          duration: Number(r.duration || 0),
+          createdAt: new Date(r.created_at as string | Date),
+        })),
+      };
     },
   },
 };
