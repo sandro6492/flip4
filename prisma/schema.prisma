@@ -1,0 +1,443 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum UserStatus {
+  OFFLINE
+  ONLINE
+  IN_GAME
+}
+
+enum NotificationType {
+  ACHIEVEMENT_UNLOCKED
+  DAILY_REWARD_AVAILABLE
+  LEVEL_UP
+  CHALLENGE_COMPLETED
+  SYSTEM_ANNOUNCEMENT
+  GAME_WON
+  GAME_LOST
+}
+
+enum ChallengeType {
+  PLAY_GAMES
+  WIN_GAMES
+  WAGER_COINS
+  CLAIM_DAILY
+}
+
+enum GameSessionStatus {
+  INITIALIZED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  ABANDONED
+}
+
+enum GameOutcome {
+  WIN
+  LOSS
+  DRAW
+  CANCELLED
+}
+
+model User {
+  id            String      @id @default(cuid())
+  name          String?
+  email         String      @unique
+  emailVerified DateTime?
+  password      String?
+  image         String?
+  bio           String?     @default("Ready to play!")
+  role          Role        @default(USER)
+  status        UserStatus  @default(OFFLINE)
+  wins          Int         @default(0)
+  losses        Int         @default(0)
+  draws         Int         @default(0)
+  eloRating     Int         @default(1200)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  accounts                Account[]
+  sessions                Session[]
+  passwordResetTokens     PasswordResetToken[]
+  emailVerificationTokens EmailVerificationToken[]
+
+  // Phase 2 Relations
+  statistics      PlayerStatistics?
+  settings        PlayerSettings?
+  achievements    UserAchievement[]
+  notifications   Notification[]
+  dailyReward     DailyReward?
+  challenges      UserChallenge[]
+  activityHistory ActivityHistory[]
+
+  // Phase 3 Engine Relations
+  gameSessions           GameSession[]
+  gameHistories          GameHistory[]
+  gameResultsAsWinner    GameResult[]            @relation("WinnerRelation")
+  gameResultsAsLoser     GameResult[]            @relation("LoserRelation")
+  statsPerGame           PlayerStatisticsPerGame[]
+  progress               PlayerProgress?
+  gameEvents             GameEvent[]
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+model EmailVerificationToken {
+  id        String   @id @default(cuid())
+  email     String
+  token     String   @unique
+  expires   DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [email], references: [email], onDelete: Cascade)
+
+  @@index([email])
+  @@map("email_verification_tokens")
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  email     String
+  token     String   @unique
+  expires   DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [email], references: [email], onDelete: Cascade)
+
+  @@index([email])
+  @@map("password_reset_tokens")
+}
+
+model PlayerStatistics {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  level         Int      @default(1)
+  xp            Int      @default(0)
+  virtualCoins  Int      @default(1000)
+  lifetimeWager Int      @default(0)
+  gamesPlayed   Int      @default(0)
+  wins          Int      @default(0)
+  losses        Int      @default(0)
+  draws         Int      @default(0)
+  biggestWin    Int      @default(0)
+  favoriteGame  String   @default("Flip4 Classic")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("player_statistics")
+}
+
+model PlayerSettings {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  theme             String   @default("dark")
+  soundEnabled      Boolean  @default(true)
+  soundVolume       Int      @default(80)
+  animations        Boolean  @default(true)
+  language          String   @default("en")
+  publicProfile     Boolean  @default(true)
+  showOnLeaderboard Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("player_settings")
+}
+
+model Achievement {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  title       String
+  description String
+  icon        String
+  category    String   @default("GENERAL")
+  targetValue Int
+  rewardCoins Int      @default(100)
+  rewardXp    Int      @default(50)
+  createdAt   DateTime @default(now())
+
+  userAchievements UserAchievement[]
+
+  @@map("achievements")
+}
+
+model UserAchievement {
+  id            String   @id @default(cuid())
+  userId        String
+  achievementId String
+  unlockedAt    DateTime @default(now())
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId])
+  @@map("user_achievements")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notifications")
+}
+
+model DailyReward {
+  id            String    @id @default(cuid())
+  userId        String    @unique
+  streakDays    Int       @default(0)
+  lastClaimedAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("daily_rewards")
+}
+
+model Challenge {
+  id          String        @id @default(cuid())
+  code        String        @unique
+  title       String
+  description String
+  type        ChallengeType
+  targetCount Int
+  rewardCoins Int           @default(200)
+  rewardXp    Int           @default(100)
+  createdAt   DateTime      @default(now())
+
+  userChallenges UserChallenge[]
+
+  @@map("challenges")
+}
+
+model UserChallenge {
+  id              String    @id @default(cuid())
+  userId          String
+  challengeId     String
+  currentProgress Int       @default(0)
+  completed       Boolean   @default(false)
+  claimedAt       DateTime?
+  updatedAt       DateTime  @updatedAt
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  challenge Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, challengeId])
+  @@map("user_challenges")
+}
+
+model ActivityHistory {
+  id           String   @id @default(cuid())
+  userId       String
+  type         String
+  title        String
+  description  String
+  coinsChanged Int      @default(0)
+  xpGained     Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("activity_history")
+}
+
+// Phase 3 Models
+
+model Game {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  title       String
+  description String
+  category    String   @default("STRATEGY")
+  minWager    Int      @default(10)
+  maxWager    Int      @default(10000)
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  sessions       GameSession[]
+  histories      GameHistory[]
+  statsPerGame   PlayerStatisticsPerGame[]
+  configurations GameConfiguration[]
+
+  @@map("games")
+}
+
+model GameSession {
+  id        String            @id @default(cuid())
+  gameId    String
+  userId    String
+  status    GameSessionStatus @default(INITIALIZED)
+  betAmount Int               @default(0)
+  winAmount Int               @default(0)
+  stateData String?           @db.Text
+  startedAt DateTime          @default(now())
+  endedAt   DateTime?
+  duration  Int               @default(0) // seconds
+
+  game       Game        @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  histories  GameHistory[]
+  results    GameResult[]
+  gameEvents GameEvent[]
+
+  @@map("game_sessions")
+}
+
+model GameHistory {
+  id        String      @id @default(cuid())
+  sessionId String
+  gameId    String
+  userId    String
+  betAmount Int         @default(0)
+  winAmount Int         @default(0)
+  outcome   GameOutcome
+  xpEarned  Int         @default(0)
+  duration  Int         @default(0)
+  createdAt DateTime    @default(now())
+
+  session GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  game    Game        @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("game_histories")
+}
+
+model GameResult {
+  id           String   @id @default(cuid())
+  sessionId    String
+  winnerUserId String?
+  loserUserId  String?
+  score        Int      @default(0)
+  details      String?  @db.Text
+  createdAt    DateTime @default(now())
+
+  session GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  winner  User?       @relation("WinnerRelation", fields: [winnerUserId], references: [id], onDelete: SetNull)
+  loser   User?       @relation("LoserRelation", fields: [loserUserId], references: [id], onDelete: SetNull)
+
+  @@map("game_results")
+}
+
+model PlayerStatisticsPerGame {
+  id           String   @id @default(cuid())
+  userId       String
+  gameId       String
+  gamesPlayed  Int      @default(0)
+  wins         Int      @default(0)
+  losses       Int      @default(0)
+  draws        Int      @default(0)
+  coinsWagered Int      @default(0)
+  coinsWon     Int      @default(0)
+  biggestWin   Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, gameId])
+  @@map("player_statistics_per_game")
+}
+
+model PlayerProgress {
+  id                  String   @id @default(cuid())
+  userId              String   @unique
+  totalXp             Int      @default(0)
+  level               Int      @default(1)
+  currentLevelMinXp  Int      @default(0)
+  nextLevelMinXp     Int      @default(1000)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("player_progress")
+}
+
+model GameConfiguration {
+  id          String   @id @default(cuid())
+  gameId      String
+  key         String
+  value       String   @db.Text
+  description String?
+  updatedAt   DateTime @updatedAt
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@unique([gameId, key])
+  @@map("game_configurations")
+}
+
+model GameEvent {
+  id        String   @id @default(cuid())
+  sessionId String
+  userId    String
+  eventType String
+  eventData String?  @db.Text
+  createdAt DateTime @default(now())
+
+  session GameSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("game_events")
+}
