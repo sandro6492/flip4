@@ -19,6 +19,21 @@ enum UserStatus {
   IN_GAME
 }
 
+enum NotificationType {
+  ACHIEVEMENT_UNLOCKED
+  DAILY_REWARD_AVAILABLE
+  LEVEL_UP
+  CHALLENGE_COMPLETED
+  SYSTEM_ANNOUNCEMENT
+}
+
+enum ChallengeType {
+  PLAY_GAMES
+  WIN_GAMES
+  WAGER_COINS
+  CLAIM_DAILY
+}
+
 model User {
   id            String      @id @default(cuid())
   name          String?
@@ -36,10 +51,19 @@ model User {
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 
-  accounts               Account[]
-  sessions               Session[]
-  passwordResetTokens    PasswordResetToken[]
+  accounts                Account[]
+  sessions                Session[]
+  passwordResetTokens     PasswordResetToken[]
   emailVerificationTokens EmailVerificationToken[]
+
+  // Phase 2 Relations
+  statistics      PlayerStatistics?
+  settings        PlayerSettings?
+  achievements    UserAchievement[]
+  notifications   Notification[]
+  dailyReward     DailyReward?
+  challenges      UserChallenge[]
+  activityHistory ActivityHistory[]
 
   @@map("users")
 }
@@ -105,4 +129,147 @@ model PasswordResetToken {
 
   @@index([email])
   @@map("password_reset_tokens")
+}
+
+model PlayerStatistics {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  level         Int      @default(1)
+  xp            Int      @default(0)
+  virtualCoins  Int      @default(1000)
+  lifetimeWager Int      @default(0)
+  gamesPlayed   Int      @default(0)
+  wins          Int      @default(0)
+  losses        Int      @default(0)
+  draws         Int      @default(0)
+  biggestWin    Int      @default(0)
+  favoriteGame  String   @default("Flip4 Classic")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("player_statistics")
+}
+
+model PlayerSettings {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  theme             String   @default("dark")
+  soundEnabled      Boolean  @default(true)
+  soundVolume       Int      @default(80)
+  animations        Boolean  @default(true)
+  language          String   @default("en")
+  publicProfile     Boolean  @default(true)
+  showOnLeaderboard Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("player_settings")
+}
+
+model Achievement {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  title       String
+  description String
+  icon        String
+  category    String   @default("GENERAL")
+  targetValue Int
+  rewardCoins Int      @default(100)
+  rewardXp    Int      @default(50)
+  createdAt   DateTime @default(now())
+
+  userAchievements UserAchievement[]
+
+  @@map("achievements")
+}
+
+model UserAchievement {
+  id            String   @id @default(cuid())
+  userId        String
+  achievementId String
+  unlockedAt    DateTime @default(now())
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId])
+  @@map("user_achievements")
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notifications")
+}
+
+model DailyReward {
+  id            String    @id @default(cuid())
+  userId        String    @unique
+  streakDays    Int       @default(0)
+  lastClaimedAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("daily_rewards")
+}
+
+model Challenge {
+  id          String        @id @default(cuid())
+  code        String        @unique
+  title       String
+  description String
+  type        ChallengeType
+  targetCount Int
+  rewardCoins Int           @default(200)
+  rewardXp    Int           @default(100)
+  createdAt   DateTime      @default(now())
+
+  userChallenges UserChallenge[]
+
+  @@map("challenges")
+}
+
+model UserChallenge {
+  id              String    @id @default(cuid())
+  userId          String
+  challengeId     String
+  currentProgress Int       @default(0)
+  completed       Boolean   @default(false)
+  claimedAt       DateTime?
+  updatedAt       DateTime  @updatedAt
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  challenge Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, challengeId])
+  @@map("user_challenges")
+}
+
+model ActivityHistory {
+  id           String   @id @default(cuid())
+  userId       String
+  type         String
+  title        String
+  description  String
+  coinsChanged Int      @default(0)
+  xpGained     Int      @default(0)
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("activity_history")
 }

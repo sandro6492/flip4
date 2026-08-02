@@ -1,6 +1,24 @@
 import { Pool } from "pg";
 import { logger } from "./logger";
-import { User, Role, UserStatus, EmailVerificationTokenData, PasswordResetTokenData } from "@/types";
+import {
+  User,
+  Role,
+  UserStatus,
+  EmailVerificationTokenData,
+  PasswordResetTokenData,
+  PlayerStatistics,
+  PlayerSettings,
+  Achievement,
+  UserAchievement,
+  Notification,
+  DailyReward,
+  Challenge,
+  UserChallenge,
+  ActivityHistory,
+  LeaderboardEntry,
+  NotificationType,
+  ChallengeType,
+} from "@/types";
 
 const globalForPg = global as unknown as { pgPool?: Pool };
 
@@ -84,9 +102,147 @@ export async function ensureTablesExist() {
           expires TIMESTAMP NOT NULL,
           FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         );
+
+        CREATE TABLE IF NOT EXISTS player_statistics (
+          id TEXT PRIMARY KEY,
+          user_id TEXT UNIQUE NOT NULL,
+          level INT DEFAULT 1,
+          xp INT DEFAULT 0,
+          virtual_coins INT DEFAULT 1000,
+          lifetime_wager INT DEFAULT 0,
+          games_played INT DEFAULT 0,
+          wins INT DEFAULT 0,
+          losses INT DEFAULT 0,
+          draws INT DEFAULT 0,
+          biggest_win INT DEFAULT 0,
+          favorite_game TEXT DEFAULT 'Flip4 Classic',
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS player_settings (
+          id TEXT PRIMARY KEY,
+          user_id TEXT UNIQUE NOT NULL,
+          theme TEXT DEFAULT 'dark',
+          sound_enabled BOOLEAN DEFAULT true,
+          sound_volume INT DEFAULT 80,
+          animations BOOLEAN DEFAULT true,
+          language TEXT DEFAULT 'en',
+          public_profile BOOLEAN DEFAULT true,
+          show_on_leaderboard BOOLEAN DEFAULT true,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS achievements (
+          id TEXT PRIMARY KEY,
+          code TEXT UNIQUE NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL,
+          icon TEXT NOT NULL,
+          category TEXT DEFAULT 'GENERAL',
+          target_value INT NOT NULL,
+          reward_coins INT DEFAULT 100,
+          reward_xp INT DEFAULT 50,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS user_achievements (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          achievement_id TEXT NOT NULL,
+          unlocked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (achievement_id) REFERENCES achievements(id) ON DELETE CASCADE,
+          UNIQUE(user_id, achievement_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS notifications (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          type TEXT NOT NULL,
+          title TEXT NOT NULL,
+          message TEXT NOT NULL,
+          read BOOLEAN DEFAULT false,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS daily_rewards (
+          id TEXT PRIMARY KEY,
+          user_id TEXT UNIQUE NOT NULL,
+          streak_days INT DEFAULT 0,
+          last_claimed_at TIMESTAMP,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS challenges (
+          id TEXT PRIMARY KEY,
+          code TEXT UNIQUE NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL,
+          type TEXT NOT NULL,
+          target_count INT NOT NULL,
+          reward_coins INT DEFAULT 200,
+          reward_xp INT DEFAULT 100,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+
+        CREATE TABLE IF NOT EXISTS user_challenges (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          challenge_id TEXT NOT NULL,
+          current_progress INT DEFAULT 0,
+          completed BOOLEAN DEFAULT false,
+          claimed_at TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+          FOREIGN KEY (challenge_id) REFERENCES challenges(id) ON DELETE CASCADE,
+          UNIQUE(user_id, challenge_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS activity_history (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          type TEXT NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL,
+          coins_changed INT DEFAULT 0,
+          xp_gained INT DEFAULT 0,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
       `);
+
+      // Seed Default Achievements
+      await client.query(`
+        INSERT INTO achievements (id, code, title, description, icon, category, target_value, reward_coins, reward_xp)
+        VALUES
+          ('ach_1', 'ACH_FIRST_GAME', 'First Steps', 'Play your first game on Flip4', 'Gamepad2', 'GAMES_PLAYED', 1, 100, 50),
+          ('ach_2', 'ACH_5_GAMES', 'Veteran Player', 'Play 5 games on Flip4', 'Gamepad2', 'GAMES_PLAYED', 5, 250, 100),
+          ('ach_3', 'ACH_FIRST_WIN', 'First Victory', 'Win your first competitive match', 'Trophy', 'WINS', 1, 200, 100),
+          ('ach_4', 'ACH_5_WINS', 'Grand Champion', 'Win 5 competitive matches', 'Trophy', 'WINS', 5, 500, 250),
+          ('ach_5', 'ACH_LEVEL_5', 'Rising Star', 'Reach Player Level 5', 'Star', 'LEVEL', 5, 1000, 500),
+          ('ach_6', 'ACH_WAGER_1000', 'High Roller', 'Wager a total of 1,000 virtual coins', 'Coins', 'WAGER', 1000, 500, 200)
+        ON CONFLICT (code) DO NOTHING;
+      `);
+
+      // Seed Default Challenges
+      await client.query(`
+        INSERT INTO challenges (id, code, title, description, type, target_count, reward_coins, reward_xp)
+        VALUES
+          ('chal_1', 'CHAL_PLAY_3', 'Daily Battle', 'Play 3 competitive games', 'PLAY_GAMES', 3, 300, 150),
+          ('chal_2', 'CHAL_WIN_1', 'Winner Circle', 'Win 1 competitive match today', 'WIN_GAMES', 1, 250, 100),
+          ('chal_3', 'CHAL_WAGER_500', 'Coin Master', 'Wager 500 coins total in matches', 'WAGER_COINS', 500, 400, 200)
+        ON CONFLICT (code) DO NOTHING;
+      `);
+
       tablesInitialized = true;
-      logger.info("PostgreSQL database tables verified and ready.");
+      logger.info("PostgreSQL database tables verified & Phase 2 entities seeded.");
     } finally {
       client.release();
     }
@@ -110,6 +266,41 @@ function mapUserRow(row: Record<string, unknown>): User {
     losses: Number(row.losses || 0),
     draws: Number(row.draws || 0),
     eloRating: Number(row.elo_rating || 1200),
+    createdAt: new Date(row.created_at as string | Date),
+    updatedAt: new Date(row.updated_at as string | Date),
+  };
+}
+
+function mapStatsRow(row: Record<string, unknown>): PlayerStatistics {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    level: Number(row.level || 1),
+    xp: Number(row.xp || 0),
+    virtualCoins: Number(row.virtual_coins || 1000),
+    lifetimeWager: Number(row.lifetime_wager || 0),
+    gamesPlayed: Number(row.games_played || 0),
+    wins: Number(row.wins || 0),
+    losses: Number(row.losses || 0),
+    draws: Number(row.draws || 0),
+    biggestWin: Number(row.biggest_win || 0),
+    favoriteGame: String(row.favorite_game || "Flip4 Classic"),
+    createdAt: new Date(row.created_at as string | Date),
+    updatedAt: new Date(row.updated_at as string | Date),
+  };
+}
+
+function mapSettingsRow(row: Record<string, unknown>): PlayerSettings {
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    theme: String(row.theme || "dark"),
+    soundEnabled: Boolean(row.sound_enabled ?? true),
+    soundVolume: Number(row.sound_volume ?? 80),
+    animations: Boolean(row.animations ?? true),
+    language: String(row.language || "en"),
+    publicProfile: Boolean(row.public_profile ?? true),
+    showOnLeaderboard: Boolean(row.show_on_leaderboard ?? true),
     createdAt: new Date(row.created_at as string | Date),
     updatedAt: new Date(row.updated_at as string | Date),
   };
@@ -158,7 +349,14 @@ export const db = {
           now,
         ]
       );
-      return mapUserRow(res.rows[0]);
+
+      const createdUser = mapUserRow(res.rows[0]);
+
+      // Automatically create default statistics & settings for new user
+      await db.playerStatistics.getOrCreate(createdUser.id);
+      await db.playerSettings.getOrCreate(createdUser.id);
+
+      return createdUser;
     },
 
     async update(params: {
@@ -232,10 +430,602 @@ export const db = {
     },
   },
 
+  playerStatistics: {
+    async findByUserId(userId: string): Promise<PlayerStatistics | null> {
+      await ensureTablesExist();
+      const res = await pool.query("SELECT * FROM player_statistics WHERE user_id = $1 LIMIT 1", [userId]);
+      return res.rows[0] ? mapStatsRow(res.rows[0]) : null;
+    },
+
+    async getOrCreate(userId: string): Promise<PlayerStatistics> {
+      await ensureTablesExist();
+      const existing = await this.findByUserId(userId);
+      if (existing) return existing;
+
+      const id = `stat_${userId}`;
+      const res = await pool.query(
+        `INSERT INTO player_statistics (id, user_id, level, xp, virtual_coins)
+         VALUES ($1, $2, 1, 0, 1000)
+         ON CONFLICT (user_id) DO UPDATE SET updated_at = NOW()
+         RETURNING *`,
+        [id, userId]
+      );
+      return mapStatsRow(res.rows[0]);
+    },
+
+    async update(
+      userId: string,
+      data: Partial<{
+        level: number;
+        xp: number;
+        virtualCoins: number;
+        lifetimeWager: number;
+        gamesPlayed: number;
+        wins: number;
+        losses: number;
+        draws: number;
+        biggestWin: number;
+        favoriteGame: string;
+      }>
+    ): Promise<PlayerStatistics> {
+      await ensureTablesExist();
+      await this.getOrCreate(userId);
+
+      const setClauses: string[] = [];
+      const values: unknown[] = [];
+      let index = 1;
+
+      if (data.level !== undefined) {
+        setClauses.push(`level = $${index++}`);
+        values.push(data.level);
+      }
+      if (data.xp !== undefined) {
+        setClauses.push(`xp = $${index++}`);
+        values.push(data.xp);
+      }
+      if (data.virtualCoins !== undefined) {
+        setClauses.push(`virtual_coins = $${index++}`);
+        values.push(data.virtualCoins);
+      }
+      if (data.lifetimeWager !== undefined) {
+        setClauses.push(`lifetime_wager = $${index++}`);
+        values.push(data.lifetimeWager);
+      }
+      if (data.gamesPlayed !== undefined) {
+        setClauses.push(`games_played = $${index++}`);
+        values.push(data.gamesPlayed);
+      }
+      if (data.wins !== undefined) {
+        setClauses.push(`wins = $${index++}`);
+        values.push(data.wins);
+      }
+      if (data.losses !== undefined) {
+        setClauses.push(`losses = $${index++}`);
+        values.push(data.losses);
+      }
+      if (data.draws !== undefined) {
+        setClauses.push(`draws = $${index++}`);
+        values.push(data.draws);
+      }
+      if (data.biggestWin !== undefined) {
+        setClauses.push(`biggest_win = $${index++}`);
+        values.push(data.biggestWin);
+      }
+      if (data.favoriteGame !== undefined) {
+        setClauses.push(`favorite_game = $${index++}`);
+        values.push(data.favoriteGame);
+      }
+
+      setClauses.push(`updated_at = $${index++}`);
+      values.push(new Date());
+
+      values.push(userId);
+      const query = `UPDATE player_statistics SET ${setClauses.join(", ")} WHERE user_id = $${index} RETURNING *`;
+      const res = await pool.query(query, values);
+
+      const updatedStats = mapStatsRow(res.rows[0]);
+
+      // Evaluate Achievements automatically on stat update
+      await db.achievements.checkAndUnlockAll(userId, updatedStats);
+
+      return updatedStats;
+    },
+
+    async addXpAndCoins(userId: string, xpGained: number, coinsGained: number): Promise<PlayerStatistics> {
+      const stats = await this.getOrCreate(userId);
+      const newXp = stats.xp + xpGained;
+      const newCoins = stats.virtualCoins + coinsGained;
+
+      // Calculate Level: 1000 XP per level
+      const newLevel = Math.max(1, Math.floor(newXp / 1000) + 1);
+
+      if (newLevel > stats.level) {
+        // Level Up Notification
+        await db.notifications.create(
+          userId,
+          "LEVEL_UP",
+          "Level Up!",
+          `Congratulations! You reached Player Level ${newLevel}!`
+        );
+      }
+
+      return this.update(userId, {
+        xp: newXp,
+        virtualCoins: newCoins,
+        level: newLevel,
+      });
+    },
+  },
+
+  playerSettings: {
+    async findByUserId(userId: string): Promise<PlayerSettings | null> {
+      await ensureTablesExist();
+      const res = await pool.query("SELECT * FROM player_settings WHERE user_id = $1 LIMIT 1", [userId]);
+      return res.rows[0] ? mapSettingsRow(res.rows[0]) : null;
+    },
+
+    async getOrCreate(userId: string): Promise<PlayerSettings> {
+      await ensureTablesExist();
+      const existing = await this.findByUserId(userId);
+      if (existing) return existing;
+
+      const id = `set_${userId}`;
+      const res = await pool.query(
+        `INSERT INTO player_settings (id, user_id)
+         VALUES ($1, $2)
+         ON CONFLICT (user_id) DO UPDATE SET updated_at = NOW()
+         RETURNING *`,
+        [id, userId]
+      );
+      return mapSettingsRow(res.rows[0]);
+    },
+
+    async update(
+      userId: string,
+      data: Partial<{
+        theme: string;
+        soundEnabled: boolean;
+        soundVolume: number;
+        animations: boolean;
+        language: string;
+        publicProfile: boolean;
+        showOnLeaderboard: boolean;
+      }>
+    ): Promise<PlayerSettings> {
+      await ensureTablesExist();
+      await this.getOrCreate(userId);
+
+      const setClauses: string[] = [];
+      const values: unknown[] = [];
+      let index = 1;
+
+      if (data.theme !== undefined) {
+        setClauses.push(`theme = $${index++}`);
+        values.push(data.theme);
+      }
+      if (data.soundEnabled !== undefined) {
+        setClauses.push(`sound_enabled = $${index++}`);
+        values.push(data.soundEnabled);
+      }
+      if (data.soundVolume !== undefined) {
+        setClauses.push(`sound_volume = $${index++}`);
+        values.push(data.soundVolume);
+      }
+      if (data.animations !== undefined) {
+        setClauses.push(`animations = $${index++}`);
+        values.push(data.animations);
+      }
+      if (data.language !== undefined) {
+        setClauses.push(`language = $${index++}`);
+        values.push(data.language);
+      }
+      if (data.publicProfile !== undefined) {
+        setClauses.push(`public_profile = $${index++}`);
+        values.push(data.publicProfile);
+      }
+      if (data.showOnLeaderboard !== undefined) {
+        setClauses.push(`show_on_leaderboard = $${index++}`);
+        values.push(data.showOnLeaderboard);
+      }
+
+      setClauses.push(`updated_at = $${index++}`);
+      values.push(new Date());
+
+      values.push(userId);
+      const query = `UPDATE player_settings SET ${setClauses.join(", ")} WHERE user_id = $${index} RETURNING *`;
+      const res = await pool.query(query, values);
+      return mapSettingsRow(res.rows[0]);
+    },
+  },
+
+  achievements: {
+    async findAll(): Promise<Achievement[]> {
+      await ensureTablesExist();
+      const res = await pool.query("SELECT * FROM achievements ORDER BY created_at ASC");
+      return res.rows.map((r) => ({
+        id: String(r.id),
+        code: String(r.code),
+        title: String(r.title),
+        description: String(r.description),
+        icon: String(r.icon),
+        category: String(r.category),
+        targetValue: Number(r.target_value),
+        rewardCoins: Number(r.reward_coins || 100),
+        rewardXp: Number(r.reward_xp || 50),
+      }));
+    },
+
+    async getUserAchievements(userId: string): Promise<UserAchievement[]> {
+      await ensureTablesExist();
+      const res = await pool.query(
+        `SELECT ua.*, a.code, a.title, a.description, a.icon, a.category, a.target_value, a.reward_coins, a.reward_xp
+         FROM user_achievements ua
+         JOIN achievements a ON ua.achievement_id = a.id
+         WHERE ua.user_id = $1
+         ORDER BY ua.unlocked_at DESC`,
+        [userId]
+      );
+      return res.rows.map((r) => ({
+        id: String(r.id),
+        userId: String(r.user_id),
+        achievementId: String(r.achievement_id),
+        unlockedAt: new Date(r.unlocked_at as string | Date),
+        achievement: {
+          id: String(r.achievement_id),
+          code: String(r.code),
+          title: String(r.title),
+          description: String(r.description),
+          icon: String(r.icon),
+          category: String(r.category),
+          targetValue: Number(r.target_value),
+          rewardCoins: Number(r.reward_coins),
+          rewardXp: Number(r.reward_xp),
+        },
+      }));
+    },
+
+    async checkAndUnlockAll(userId: string, stats: PlayerStatistics): Promise<void> {
+      const allAchievements = await this.findAll();
+      const unlocked = await this.getUserAchievements(userId);
+      const unlockedIds = new Set(unlocked.map((u) => u.achievementId));
+
+      for (const ach of allAchievements) {
+        if (unlockedIds.has(ach.id)) continue;
+
+        let isQualified = false;
+        if (ach.category === "GAMES_PLAYED" && stats.gamesPlayed >= ach.targetValue) isQualified = true;
+        if (ach.category === "WINS" && stats.wins >= ach.targetValue) isQualified = true;
+        if (ach.category === "LEVEL" && stats.level >= ach.targetValue) isQualified = true;
+        if (ach.category === "WAGER" && stats.lifetimeWager >= ach.targetValue) isQualified = true;
+
+        if (isQualified) {
+          const uaId = `ua_${userId}_${ach.id}`;
+          await pool.query(
+            `INSERT INTO user_achievements (id, user_id, achievement_id, unlocked_at)
+             VALUES ($1, $2, $3, NOW())
+             ON CONFLICT DO NOTHING`,
+            [uaId, userId, ach.id]
+          );
+
+          // Reward player
+          await pool.query(
+            `UPDATE player_statistics SET virtual_coins = virtual_coins + $1, xp = xp + $2 WHERE user_id = $3`,
+            [ach.rewardCoins, ach.rewardXp, userId]
+          );
+
+          // Log Activity & Create Notification
+          await db.activityHistory.create({
+            userId,
+            type: "ACHIEVEMENT",
+            title: `Achievement Unlocked: ${ach.title}`,
+            description: ach.description,
+            coinsChanged: ach.rewardCoins,
+            xpGained: ach.rewardXp,
+          });
+
+          await db.notifications.create(
+            userId,
+            "ACHIEVEMENT_UNLOCKED",
+            `🏆 Achievement Unlocked: ${ach.title}`,
+            `You earned ${ach.rewardCoins} coins and ${ach.rewardXp} XP!`
+          );
+        }
+      }
+    },
+  },
+
+  notifications: {
+    async findByUserId(userId: string, limit = 20): Promise<Notification[]> {
+      await ensureTablesExist();
+      const res = await pool.query(
+        "SELECT * FROM notifications WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2",
+        [userId, limit]
+      );
+      return res.rows.map((r) => ({
+        id: String(r.id),
+        userId: String(r.user_id),
+        type: r.type as NotificationType,
+        title: String(r.title),
+        message: String(r.message),
+        read: Boolean(r.read),
+        createdAt: new Date(r.created_at as string | Date),
+      }));
+    },
+
+    async create(
+      userId: string,
+      type: NotificationType,
+      title: string,
+      message: string
+    ): Promise<Notification> {
+      await ensureTablesExist();
+      const id = `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const res = await pool.query(
+        `INSERT INTO notifications (id, user_id, type, title, message)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING *`,
+        [id, userId, type, title, message]
+      );
+      const r = res.rows[0];
+      return {
+        id: String(r.id),
+        userId: String(r.user_id),
+        type: r.type as NotificationType,
+        title: String(r.title),
+        message: String(r.message),
+        read: Boolean(r.read),
+        createdAt: new Date(r.created_at as string | Date),
+      };
+    },
+
+    async markAsRead(id: string, userId: string): Promise<void> {
+      await ensureTablesExist();
+      await pool.query("UPDATE notifications SET read = true WHERE id = $1 AND user_id = $2", [id, userId]);
+    },
+
+    async markAllAsRead(userId: string): Promise<void> {
+      await ensureTablesExist();
+      await pool.query("UPDATE notifications SET read = true WHERE user_id = $1", [userId]);
+    },
+  },
+
+  dailyRewards: {
+    async findByUserId(userId: string): Promise<DailyReward> {
+      await ensureTablesExist();
+      const res = await pool.query("SELECT * FROM daily_rewards WHERE user_id = $1 LIMIT 1", [userId]);
+
+      if (!res.rows[0]) {
+        const id = `dr_${userId}`;
+        const created = await pool.query(
+          `INSERT INTO daily_rewards (id, user_id, streak_days, last_claimed_at)
+           VALUES ($1, $2, 0, NULL)
+           RETURNING *`,
+          [id, userId]
+        );
+        const r = created.rows[0];
+        return {
+          id: String(r.id),
+          userId: String(r.user_id),
+          streakDays: 0,
+          lastClaimedAt: null,
+          canClaim: true,
+        };
+      }
+
+      const r = res.rows[0];
+      const lastClaimed = r.last_claimed_at ? new Date(r.last_claimed_at as string | Date) : null;
+      let canClaim = true;
+
+      if (lastClaimed) {
+        const now = new Date();
+        const diffHours = (now.getTime() - lastClaimed.getTime()) / (1000 * 60 * 60);
+        canClaim = diffHours >= 24;
+      }
+
+      return {
+        id: String(r.id),
+        userId: String(r.user_id),
+        streakDays: Number(r.streak_days || 0),
+        lastClaimedAt: lastClaimed,
+        canClaim,
+      };
+    },
+
+    async claim(userId: string): Promise<{ streakDays: number; rewardCoins: number; rewardXp: number }> {
+      const rewardState = await this.findByUserId(userId);
+      if (!rewardState.canClaim) {
+        throw new Error("Daily reward already claimed today. Please check back tomorrow!");
+      }
+
+      const now = new Date();
+      let newStreak = rewardState.streakDays + 1;
+
+      // Reset streak if missed more than 48 hours
+      if (rewardState.lastClaimedAt) {
+        const diffHours = (now.getTime() - new Date(rewardState.lastClaimedAt).getTime()) / (1000 * 60 * 60);
+        if (diffHours > 48) newStreak = 1;
+      }
+
+      const rewardCoins = 100 + newStreak * 50; // Scaling reward
+      const rewardXp = 50 + newStreak * 25;
+
+      await pool.query(
+        `UPDATE daily_rewards SET streak_days = $1, last_claimed_at = $2, updated_at = NOW() WHERE user_id = $3`,
+        [newStreak, now, userId]
+      );
+
+      // Add coins & XP
+      await db.playerStatistics.addXpAndCoins(userId, rewardXp, rewardCoins);
+
+      // Record Activity & Notification
+      await db.activityHistory.create({
+        userId,
+        type: "DAILY_REWARD",
+        title: "Daily Reward Claimed",
+        description: `Day ${newStreak} Streak! Received ${rewardCoins} Virtual Coins and ${rewardXp} XP.`,
+        coinsChanged: rewardCoins,
+        xpGained: rewardXp,
+      });
+
+      await db.notifications.create(
+        userId,
+        "DAILY_REWARD_AVAILABLE",
+        "🎁 Daily Reward Claimed!",
+        `You claimed ${rewardCoins} coins and ${rewardXp} XP (Day ${newStreak} Streak)`
+      );
+
+      return { streakDays: newStreak, rewardCoins, rewardXp };
+    },
+  },
+
+  challenges: {
+    async getUserChallenges(userId: string): Promise<UserChallenge[]> {
+      await ensureTablesExist();
+      // Ensure user has entries for all default challenges
+      const allChallengesRes = await pool.query("SELECT * FROM challenges");
+      for (const chal of allChallengesRes.rows) {
+        const ucId = `uc_${userId}_${chal.id}`;
+        await pool.query(
+          `INSERT INTO user_challenges (id, user_id, challenge_id, current_progress, completed)
+           VALUES ($1, $2, $3, 0, false)
+           ON CONFLICT (user_id, challenge_id) DO NOTHING`,
+          [ucId, userId, chal.id]
+        );
+      }
+
+      const res = await pool.query(
+        `SELECT uc.*, c.code, c.title, c.description, c.type, c.target_count, c.reward_coins, c.reward_xp
+         FROM user_challenges uc
+         JOIN challenges c ON uc.challenge_id = c.id
+         WHERE uc.user_id = $1
+         ORDER BY c.created_at ASC`,
+        [userId]
+      );
+
+      return res.rows.map((r) => ({
+        id: String(r.id),
+        userId: String(r.user_id),
+        challengeId: String(r.challenge_id),
+        currentProgress: Number(r.current_progress || 0),
+        completed: Boolean(r.completed),
+        claimedAt: r.claimed_at ? new Date(r.claimed_at as string | Date) : null,
+        updatedAt: new Date(r.updated_at as string | Date),
+        challenge: {
+          id: String(r.challenge_id),
+          code: String(r.code),
+          title: String(r.title),
+          description: String(r.description),
+          type: r.type as ChallengeType,
+          targetCount: Number(r.target_count),
+          rewardCoins: Number(r.reward_coins),
+          rewardXp: Number(r.reward_xp),
+        },
+      }));
+    },
+
+    async claimReward(userId: string, userChallengeId: string): Promise<{ coins: number; xp: number }> {
+      await ensureTablesExist();
+      const res = await pool.query(
+        `SELECT uc.*, c.reward_coins, c.reward_xp, c.title
+         FROM user_challenges uc
+         JOIN challenges c ON uc.challenge_id = c.id
+         WHERE uc.id = $1 AND uc.user_id = $2 LIMIT 1`,
+        [userChallengeId, userId]
+      );
+
+      if (!res.rows[0]) throw new Error("Challenge not found");
+      const uc = res.rows[0];
+
+      if (!uc.completed) throw new Error("Challenge is not yet completed");
+      if (uc.claimed_at) throw new Error("Challenge reward already claimed");
+
+      const rewardCoins = Number(uc.reward_coins);
+      const rewardXp = Number(uc.reward_xp);
+
+      await pool.query("UPDATE user_challenges SET claimed_at = NOW() WHERE id = $1", [userChallengeId]);
+
+      await db.playerStatistics.addXpAndCoins(userId, rewardXp, rewardCoins);
+
+      await db.activityHistory.create({
+        userId,
+        type: "CHALLENGE",
+        title: `Challenge Reward Claimed: ${uc.title}`,
+        description: `Earned ${rewardCoins} coins and ${rewardXp} XP.`,
+        coinsChanged: rewardCoins,
+        xpGained: rewardXp,
+      });
+
+      await db.notifications.create(
+        userId,
+        "CHALLENGE_COMPLETED",
+        `🎯 Challenge Reward Claimed!`,
+        `You claimed ${rewardCoins} coins and ${rewardXp} XP for completing ${uc.title}.`
+      );
+
+      return { coins: rewardCoins, xp: rewardXp };
+    },
+  },
+
+  activityHistory: {
+    async findByUserId(userId: string, limit = 15): Promise<ActivityHistory[]> {
+      await ensureTablesExist();
+      const res = await pool.query(
+        "SELECT * FROM activity_history WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2",
+        [userId, limit]
+      );
+      return res.rows.map((r) => ({
+        id: String(r.id),
+        userId: String(r.user_id),
+        type: String(r.type),
+        title: String(r.title),
+        description: String(r.description),
+        coinsChanged: Number(r.coins_changed || 0),
+        xpGained: Number(r.xp_gained || 0),
+        createdAt: new Date(r.created_at as string | Date),
+      }));
+    },
+
+    async create(data: {
+      userId: string;
+      type: string;
+      title: string;
+      description: string;
+      coinsChanged?: number;
+      xpGained?: number;
+    }): Promise<ActivityHistory> {
+      await ensureTablesExist();
+      const id = `act_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const res = await pool.query(
+        `INSERT INTO activity_history (id, user_id, type, title, description, coins_changed, xp_gained)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING *`,
+        [
+          id,
+          data.userId,
+          data.type,
+          data.title,
+          data.description,
+          data.coinsChanged || 0,
+          data.xpGained || 0,
+        ]
+      );
+      const r = res.rows[0];
+      return {
+        id: String(r.id),
+        userId: String(r.user_id),
+        type: String(r.type),
+        title: String(r.title),
+        description: String(r.description),
+        coinsChanged: Number(r.coins_changed || 0),
+        xpGained: Number(r.xp_gained || 0),
+        createdAt: new Date(r.created_at as string | Date),
+      };
+    },
+  },
+
   emailVerificationToken: {
     async create(data: { id: string; email: string; token: string; expires: Date }): Promise<EmailVerificationTokenData> {
       await ensureTablesExist();
-      // Remove any existing token for this email
       await pool.query("DELETE FROM email_verification_tokens WHERE email = $1", [data.email.toLowerCase()]);
       const res = await pool.query(
         `INSERT INTO email_verification_tokens (id, email, token, expires)
@@ -310,6 +1100,78 @@ export const db = {
     async delete(id: string): Promise<void> {
       await ensureTablesExist();
       await pool.query("DELETE FROM password_reset_tokens WHERE id = $1", [id]);
+    },
+  },
+
+  leaderboards: {
+    async getLeaderboard(
+      metric: "xp" | "virtualCoins" | "lifetimeWager" | "gamesPlayed" | "winRate" | "biggestWin" = "xp",
+      timeframe: "all" | "weekly" | "monthly" = "all",
+      limit = 50
+    ): Promise<LeaderboardEntry[]> {
+      await ensureTablesExist();
+
+      const metricColumns: Record<string, string> = {
+        xp: "ps.xp",
+        virtualCoins: "ps.virtual_coins",
+        lifetimeWager: "ps.lifetime_wager",
+        gamesPlayed: "ps.games_played",
+        winRate: "CASE WHEN ps.games_played > 0 THEN (ps.wins::float / ps.games_played::float) * 100 ELSE 0 END",
+        biggestWin: "ps.biggest_win",
+      };
+
+      const orderByCol = metricColumns[metric] || "ps.xp";
+
+      let timeframeClause = "";
+      if (timeframe === "weekly") {
+        timeframeClause = "WHERE ps.updated_at >= NOW() - INTERVAL '7 days'";
+      } else if (timeframe === "monthly") {
+        timeframeClause = "WHERE ps.updated_at >= NOW() - INTERVAL '30 days'";
+      }
+
+      const query = `
+        SELECT
+          u.id as user_id,
+          u.name,
+          u.email,
+          u.image,
+          u.elo_rating,
+          ps.level,
+          ps.xp,
+          ps.virtual_coins,
+          ps.lifetime_wager,
+          ps.games_played,
+          ps.wins,
+          ps.losses,
+          ps.biggest_win,
+          CASE WHEN ps.games_played > 0 THEN ROUND((ps.wins::numeric / ps.games_played::numeric) * 100, 1) ELSE 0 END as win_rate
+        FROM users u
+        JOIN player_statistics ps ON u.id = ps.user_id
+        LEFT JOIN player_settings set ON u.id = set.user_id
+        ${timeframeClause}
+        ORDER BY ${orderByCol} DESC
+        LIMIT $1
+      `;
+
+      const res = await pool.query(query, [limit]);
+
+      return res.rows.map((r, index) => ({
+        rank: index + 1,
+        userId: String(r.user_id),
+        name: r.name ? String(r.name) : "Player",
+        email: String(r.email),
+        image: r.image ? String(r.image) : null,
+        level: Number(r.level || 1),
+        xp: Number(r.xp || 0),
+        virtualCoins: Number(r.virtual_coins || 0),
+        lifetimeWager: Number(r.lifetime_wager || 0),
+        gamesPlayed: Number(r.games_played || 0),
+        wins: Number(r.wins || 0),
+        losses: Number(r.losses || 0),
+        winRate: Number(r.win_rate || 0),
+        biggestWin: Number(r.biggest_win || 0),
+        eloRating: Number(r.elo_rating || 1200),
+      }));
     },
   },
 };
